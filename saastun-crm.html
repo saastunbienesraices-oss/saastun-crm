@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sáastun CRM</title>
+  <meta name="theme-color" content="#1A1816" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Sáastun CRM" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; }
+    body { background: #1A1816; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- React + Babel -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+
+  <!-- Firebase -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import { getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBU49QwBqzVAHp1c-5k6Ro_5W2Z81ACGQU",
+      authDomain: "saastun-crm.firebaseapp.com",
+      projectId: "saastun-crm",
+      storageBucket: "saastun-crm.firebasestorage.app",
+      messagingSenderId: "171603507002",
+      appId: "1:171603507002:web:d6fff7f31b01fa06e48203"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    window.__FB_AUTH__ = getAuth(app);
+    window.__FB_DB__ = getFirestore(app);
+    window.__FB_FNS__ = {
+      signInWithEmailAndPassword, signOut, onAuthStateChanged,
+      collection, doc, addDoc, updateDoc, deleteDoc, onSnapshot,
+      query, orderBy, serverTimestamp, getDoc, setDoc
+    };
+    window.__FB_READY__ = true;
+    window.dispatchEvent(new Event('firebase-ready'));
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, createContext, useContext } = React;
+
+    // Wait for Firebase
+    function waitForFirebase() {
+      return new Promise(resolve => {
+        if (window.__FB_READY__) return resolve();
+        window.addEventListener('firebase-ready', resolve, { once: true });
+      });
+    }
+
+    const STAGES = [
+      { id: "prospecto", label: "Prospecto interesado", color: "#8B8378" },
+      { id: "cita_asignada", label: "Cita asignada", color: "#C97D4A" },
+      { id: "cita_realizada", label: "Cita realizada", color: "#B5562E" },
+      { id: "negociacion", label: "Negociación", color: "#5C4A8B" },
+      { id: "ganado", label: "Cierre ganado", color: "#2D5C4D" },
+      { id: "perdido", label: "Cierre perdido", color: "#6B2D2D" },
+    ];
+    const STAGE_MAP = Object.fromEntries(STAGES.map(s => [s.id, s]));
+
+    const AuthContext = createContext(null);
+    const useAuthCtx = () => useContext(AuthContext);
+
+    function AuthProvider({ children }) {
+      const [user, setUser] = useState(null);
+      const [profile, setProfile] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [fbReady, setFbReady] = useState(false);
+
+      useEffect(() => {
+        waitForFirebase().then(() => setFbReady(true));
+      }, []);
+
+      useEffect(() => {
+        if (!fbReady) return;
+        const { onAuthStateChanged } = window.__FB_FNS__;
+        const { getDoc, setDoc, doc, serverTimestamp } = window.__FB_FNS__;
+        const auth = window.__FB_AUTH__;
+        const db = window.__FB_DB__;
+
+        const unsub = onAuthStateChanged(auth, async (u) => {
+          if (u) {
+            setUser(u);
+            try {
+              const snap = await getDoc(doc(db, "usuarios", u.uid));
+              if (snap.exists()) {
+                setProfile(snap.data());
+              } else {
+                const newProfile = { nombre: u.email.split("@")[0], email: u.email, rol: "asesor", creado: serverTimestamp() };
+                await setDoc(doc(db, "usuarios", u.uid), newProfile);
+                setProfile(newProfile);
+              }
+            } catch(e) { console.error(e); }
+          } else {
+            setUser(null);
+            setProfile(null);
+          }
+          setLoading(false);
+        });
+        return unsub;
+      }, [fbReady]);
+
+      return <AuthContext.Provider value={{ user, profile, loading, fbReady }}>{children}</AuthContext.Provider>;
+    }
+
+    // ---- ICONS ----
+    const IconChart = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 9l-5 5-3-3-4 4"/></svg>;
+    const IconUsers = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
+    const IconBolt = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 3 14h7v8l10-12h-7z"/></svg>;
+    const IconCalendar = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>;
+    const IconLogout = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>;
+    const IconMenu = () => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>;
+    const IconClose = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>;
+    const IconWA = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/><path d="M12 0C5.373 0 0 5.373 0 12c0 2.123.554 4.118 1.524 5.855L.057 23.852a.5.5 0 0 0 .609.609l6.101-1.518A11.932 11.932 0 0 0 12 24c6.627 0 12-5.373 12-12S18.627 0 12 0zm0 22c-1.886 0-3.655-.513-5.17-1.408l-.36-.214-3.862.962.977-3.77-.233-.376A9.96 9.96 0 0 1 2 12C2 6.477 6.477 2 12 2s10 4.477 10 10-4.477 10-10 10z"/></svg>;
+
+    // ---- LOGIN ----
+    function LoginScreen() {
+      const [email, setEmail] = useState("");
+      const [password, setPassword] = useState("");
+      const [error, setError] = useState("");
+      const [busy, setBusy] = useState(false);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError(""); setBusy(true);
+        try {
+          const { signInWithEmailAndPassword } = window.__FB_FNS__;
+          await signInWithEmailAndPassword(window.__FB_AUTH__, email.trim(), password);
+        } catch(err) {
+          const map = {
+            "auth/invalid-credential": "Correo o contraseña incorrectos.",
+            "auth/invalid-email": "Correo no válido.",
+            "auth/too-many-requests": "Demasiados intentos. Espera e intenta de nuevo.",
+          };
+          setError(map[err.code] || "No se pudo iniciar sesión.");
+        } finally { setBusy(false); }
+      };
+
+      return (
+        <div style={S.loginScreen}>
+          <div style={S.loginBg}>
+            <div style={{...S.loginShape, width:480,height:480,background:"#C97D4A",top:-180,right:-120}} />
+            <div style={{...S.loginShape, width:380,height:380,background:"#2D5C4D",bottom:-160,left:-100}} />
+          </div>
+          <div style={S.loginCard}>
+            <div style={S.loginMark}><span style={S.loginMarkGlyph}>S</span></div>
+            <h1 style={S.loginTitle}>Sáastun</h1>
+            <p style={S.loginSubtitle}>Centro de operaciones de ventas</p>
+            <form onSubmit={handleSubmit} style={S.loginForm}>
+              <Field label="Correo">
+                <input style={S.input} type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="tucorreo@saastun.com" autoComplete="username" />
+              </Field>
+              <Field label="Contraseña">
+                <input style={S.input} type="password" value={password} onChange={e=>setPassword(e.target.value)} required placeholder="••••••••" autoComplete="current-password" />
+              </Field>
+              {error && <div style={S.errorBox}>{error}</div>}
+              <button type="submit" style={{...S.btn,...S.btnPrimary,...S.btnBlock}} disabled={busy}>
+                {busy ? "Entrando…" : "Entrar"}
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    function Field({ label, children }) {
+      return (
+        <label style={S.field}>
+          <span style={S.fieldLabel}>{label}</span>
+          {children}
+        </label>
+      );
+    }
+
+    // ---- SHELL ----
+    const NAV = [
+      { id:"dashboard", label:"Panel", Icon:IconChart },
+      { id:"leads", label:"Clientes", Icon:IconUsers },
+      { id:"tareas", label:"Siguiente tarea", Icon:IconBolt },
+      { id:"calendario", label:"Publicaciones", Icon:IconCalendar },
+    ];
+
+    function AppShell() {
+      const { profile, user } = useAuthCtx();
+      const [view, setView] = useState("dashboard");
+      const [mobileOpen, setMobileOpen] = useState(false);
+      const isAdmin = profile?.rol === "admin";
+
+      return (
+        <div style={S.shell}>
+          {/* Mobile overlay */}
+          {mobileOpen && <div style={S.mobileOverlay} onClick={()=>setMobileOpen(false)} />}
+
+          {/* Sidebar */}
+          <aside style={{...S.sidebar, ...(mobileOpen ? S.sidebarOpen : {})}}>
+            <div style={S.brand}>
+              <div style={S.brandGlyph}>S</div>
+              <div>
+                <div style={S.brandName}>Sáastun</div>
+                <div style={S.brandSub}>CRM</div>
+              </div>
+            </div>
+            <nav style={S.nav}>
+              {NAV.map(({id,label,Icon}) => (
+                <button key={id} style={{...S.navLink,...(view===id?S.navLinkActive:{})}}
+                  onClick={()=>{ setView(id); setMobileOpen(false); }}>
+                  <Icon /><span>{label}</span>
+                </button>
+              ))}
+            </nav>
+            <div style={S.sidebarFooter}>
+              <div style={S.sidebarUser}>
+                <div style={S.userAvatar}>{(profile?.nombre||user?.email||"?")[0].toUpperCase()}</div>
+                <div style={{overflow:"hidden"}}>
+                  <div style={S.userName}>{profile?.nombre||user?.email}</div>
+                  <div style={S.userRole}>{isAdmin?"Jefe":"Asesor"}</div>
+                </div>
+              </div>
+              <button style={S.logoutBtn} onClick={()=>window.__FB_FNS__.signOut(window.__FB_AUTH__)} title="Cerrar sesión">
+                <IconLogout />
+              </button>
+            </div>
+          </aside>
+
+          {/* Mobile bar */}
+          <div style={S.mobileBar}>
+            <button style={S.mobileToggle} onClick={()=>setMobileOpen(v=>!v)}><IconMenu /></button>
+            <div style={S.mobileTitle}>{NAV.find(n=>n.id===view)?.label}</div>
+          </div>
+
+          {/* Main */}
+          <main style={S.main}>
+            {view==="dashboard" && <DashboardView isAdmin={isAdmin} profile={profile} user={user} />}
+            {view==="leads" && <LeadsView isAdmin={isAdmin} profile={profile} user={user} />}
+            {view==="tareas" && <ComingSoon title="Siguiente tarea" icon={<IconBolt/>} desc="El modo robot con guiones y WhatsApp llega pronto." />}
+            {view==="calendario" && <ComingSoon title="Calendario de publicaciones" icon={<IconCalendar/>} desc="Asigna publicaciones a tus asesores con fecha y hora." />}
+          </main>
+        </div>
+      );
+    }
+
+    function ComingSoon({title,icon,desc}) {
+      return (
+        <div style={S.page}>
+          <div style={S.pageHeader}><h1 style={S.pageH1}>{title}</h1></div>
+          <div style={S.emptyState}>
+            <div style={S.emptyIcon}>{icon}</div>
+            <h2 style={S.emptyH2}>Próximamente</h2>
+            <p style={S.emptyP}>{desc}</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- DASHBOARD ----
+    function DashboardView({isAdmin,profile,user}) {
+      const [leads,setLeads] = useState([]);
+      const [usuarios,setUsuarios] = useState([]);
+      const [loading,setLoading] = useState(true);
+      const { onSnapshot, query, orderBy, collection } = window.__FB_FNS__;
+      const db = window.__FB_DB__;
+
+      useEffect(()=>{
+        const unsub = onSnapshot(query(collection(db,"leads"),orderBy("creado","desc")), snap=>{
+          setLeads(snap.docs.map(d=>({id:d.id,...d.data()})));
+          setLoading(false);
+        }, ()=>setLoading(false));
+        return unsub;
+      },[]);
+
+      useEffect(()=>{
+        if(!isAdmin) return;
+        const unsub = onSnapshot(collection(db,"usuarios"), snap=>{
+          setUsuarios(snap.docs.map(d=>({id:d.id,...d.data()})));
+        });
+        return unsub;
+      },[isAdmin]);
+
+      const myLeads = isAdmin ? leads : leads.filter(l=>l.asesorId===user?.uid);
+      const stats = computeStats(myLeads);
+
+      return (
+        <div style={S.page}>
+          <div style={S.pageHeader}>
+            <div>
+              <h1 style={S.pageH1}>{isAdmin?"Panel general":`Hola, ${profile?.nombre||"asesor"}`}</h1>
+              <p style={S.pageSubtitle}>{isAdmin?"Vista global del equipo de ventas":"Así va tu pipeline hoy"}</p>
+            </div>
+          </div>
+
+          {loading ? <div style={S.loading}>Cargando…</div> : <>
+            <div style={S.statGrid}>
+              <StatCard label="Leads totales" value={stats.total} accent="#8B8378" />
+              <StatCard label="Cierres ganados" value={stats.ganados} accent="#2D5C4D" />
+              <StatCard label="Monto cerrado" value={fmtMoney(stats.montoGanado)} accent="#C97D4A" />
+              <StatCard label="En negociación" value={stats.negociacion} accent="#5C4A8B" />
+            </div>
+
+            <div style={S.panel}>
+              <h2 style={S.panelTitle}>Pipeline por etapa</h2>
+              <PipelineBars leads={myLeads} />
+            </div>
+
+            {isAdmin && (
+              <div style={S.panel}>
+                <h2 style={S.panelTitle}>Por asesor</h2>
+                <div style={S.advisorGrid}>
+                  {usuarios.filter(u=>u.rol!=="admin").map(adv=>{
+                    const al = leads.filter(l=>l.asesorId===adv.id);
+                    const as = computeStats(al);
+                    return (
+                      <div key={adv.id} style={S.advisorCard}>
+                        <div style={S.advisorHead}>
+                          <div style={S.advisorAvatar}>{adv.nombre?.[0]?.toUpperCase()||"?"}</div>
+                          <div>
+                            <div style={S.advisorName}>{adv.nombre}</div>
+                            <div style={S.advisorEmail}>{adv.email}</div>
+                          </div>
+                        </div>
+                        <div style={S.advisorStats}>
+                          <div><span style={S.advStatVal}>{as.total}</span><span style={S.advStatLbl}>leads</span></div>
+                          <div><span style={S.advStatVal}>{as.ganados}</span><span style={S.advStatLbl}>cierres</span></div>
+                          <div><span style={S.advStatVal}>{fmtMoney(as.montoGanado)}</span><span style={S.advStatLbl}>vendido</span></div>
+                        </div>
+                        <PipelineBars leads={al} compact />
+                      </div>
+                    );
+                  })}
+                  {usuarios.filter(u=>u.rol!=="admin").length===0 && (
+                    <p style={{color:"#8B8378",fontSize:14}}>Los asesores aparecerán aquí cuando inicien sesión.</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </>}
+        </div>
+      );
+    }
+
+    function computeStats(leads) {
+      return {
+        total: leads.length,
+        ganados: leads.filter(l=>l.etapa==="ganado").length,
+        negociacion: leads.filter(l=>l.etapa==="negociacion").length,
+        montoGanado: leads.filter(l=>l.etapa==="ganado").reduce((s,l)=>s+(Number(l.presupuesto)||0),0),
+      };
+    }
+
+    function fmtMoney(n) {
+      if(!n) return "$0";
+      return "$"+Number(n).toLocaleString("es-MX");
+    }
+
+    function StatCard({label,value,accent}) {
+      return (
+        <div style={{...S.statCard, borderLeft:`4px solid ${accent}`}}>
+          <div style={S.statValue}>{value}</div>
+          <div style={S.statLabel}>{label}</div>
+        </div>
+      );
+    }
+
+    function PipelineBars({leads,compact}) {
+      const total = leads.length||1;
+      return (
+        <div style={{display:"flex",flexDirection:"column",gap:compact?8:12,marginTop:compact?12:0}}>
+          {STAGES.map(stage=>{
+            const count = leads.filter(l=>l.etapa===stage.id).length;
+            const pct = (count/total)*100;
+            return (
+              <div key={stage.id} style={{display:"grid",gridTemplateColumns:compact?"120px 1fr 28px":"160px 1fr 32px",alignItems:"center",gap:12}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,fontSize:compact?12:13,color:"#C9C2B6"}}>
+                  <span style={{width:8,height:8,borderRadius:"50%",background:stage.color,flexShrink:0}} />
+                  {stage.label}
+                </div>
+                <div style={{height:8,borderRadius:4,background:"rgba(245,239,230,0.06)",overflow:"hidden"}}>
+                  <div style={{width:`${pct}%`,height:"100%",borderRadius:4,background:stage.color,transition:"width 0.4s ease"}} />
+                </div>
+                <div style={{textAlign:"right",fontWeight:600,fontSize:13}}>{count}</div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    // ---- LEADS ----
+    function LeadsView({isAdmin,profile,user}) {
+      const [leads,setLeads] = useState([]);
+      const [usuarios,setUsuarios] = useState([]);
+      const [loading,setLoading] = useState(true);
+      const [showForm,setShowForm] = useState(false);
+      const [editingLead,setEditingLead] = useState(null);
+      const [filterStage,setFilterStage] = useState("todas");
+      const [filterAdvisor,setFilterAdvisor] = useState("todos");
+      const { onSnapshot, query, orderBy, collection } = window.__FB_FNS__;
+      const db = window.__FB_DB__;
+
+      useEffect(()=>{
+        const unsub = onSnapshot(query(collection(db,"leads"),orderBy("creado","desc")), snap=>{
+          setLeads(snap.docs.map(d=>({id:d.id,...d.data()})));
+          setLoading(false);
+        }, ()=>setLoading(false));
+        return unsub;
+      },[]);
+
+      useEffect(()=>{
+        const unsub = onSnapshot(collection(db,"usuarios"), snap=>{
+          setUsuarios(snap.docs.map(d=>({id:d.id,...d.data()})));
+        });
+        return unsub;
+      },[]);
+
+      let visible = isAdmin ? leads : leads.filter(l=>l.asesorId===user?.uid);
+      if(filterStage!=="todas") visible = visible.filter(l=>l.etapa===filterStage);
+      if(isAdmin&&filterAdvisor!=="todos") visible = visible.filter(l=>l.asesorId===filterAdvisor||(filterAdvisor===""&&!l.asesorId));
+      const asesores = usuarios.filter(u=>u.rol!=="admin");
+
+      return (
+        <div style={S.page}>
+          <div style={S.pageHeader}>
+            <div>
+              <h1 style={S.pageH1}>Clientes</h1>
+              <p style={S.pageSubtitle}>{visible.length} {visible.length===1?"lead":"leads"}</p>
+            </div>
+            <button style={{...S.btn,...S.btnPrimary}} onClick={()=>{setEditingLead(null);setShowForm(true);}}>+ Nuevo cliente</button>
+          </div>
+
+          <div style={{display:"flex",gap:10,marginBottom:20,flexWrap:"wrap"}}>
+            <select style={S.filterSelect} value={filterStage} onChange={e=>setFilterStage(e.target.value)}>
+              <option value="todas">Todas las etapas</option>
+              {STAGES.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+            </select>
+            {isAdmin && (
+              <select style={S.filterSelect} value={filterAdvisor} onChange={e=>setFilterAdvisor(e.target.value)}>
+                <option value="todos">Todos los asesores</option>
+                <option value="">Sin asignar</option>
+                {asesores.map(a=><option key={a.id} value={a.id}>{a.nombre}</option>)}
+              </select>
+            )}
+          </div>
+
+          {loading ? <div style={S.loading}>Cargando…</div> :
+            visible.length===0 ? (
+              <div style={S.emptyState}>
+                <div style={S.emptyIcon}><IconUsers /></div>
+                <h2 style={S.emptyH2}>No hay clientes todavía</h2>
+                <p style={S.emptyP}>Agrega tu primer cliente para empezar a darle seguimiento.</p>
+                <button style={{...S.btn,...S.btnPrimary}} onClick={()=>setShowForm(true)}>+ Nuevo cliente</button>
+              </div>
+            ) : (
+              <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                {visible.map(lead=>(
+                  <LeadCard key={lead.id} lead={lead} isAdmin={isAdmin} asesores={asesores}
+                    onEdit={()=>{setEditingLead(lead);setShowForm(true);}} />
+                ))}
+              </div>
+            )
+          }
+
+          {showForm && (
+            <LeadFormModal lead={editingLead} isAdmin={isAdmin} asesores={asesores}
+              currentUser={user} onClose={()=>setShowForm(false)} />
+          )}
+        </div>
+      );
+    }
+
+    function LeadCard({lead,isAdmin,asesores,onEdit}) {
+      const stage = STAGE_MAP[lead.etapa]||STAGES[0];
+      const asesor = asesores.find(a=>a.id===lead.asesorId);
+      return (
+        <button style={S.leadCard} onClick={onEdit}>
+          <div style={{display:"flex",flexDirection:"column",gap:4,minWidth:0,textAlign:"left"}}>
+            <div style={{fontWeight:600,fontSize:15}}>{lead.nombre}</div>
+            <div style={{display:"flex",gap:12,fontSize:13,color:"#8B8378",flexWrap:"wrap"}}>
+              {lead.propiedad && <span>{lead.propiedad}</span>}
+              {lead.presupuesto && <span>{fmtMoney(lead.presupuesto)}</span>}
+              {lead.telefono && <span>{lead.telefono}</span>}
+            </div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+            {isAdmin && <span style={{fontSize:12,color:"#8B8378"}}>{asesor?asesor.nombre:"Sin asignar"}</span>}
+            <span style={{fontSize:12,fontWeight:600,padding:"5px 12px",borderRadius:100,color:stage.color,background:`${stage.color}25`,whiteSpace:"nowrap"}}>
+              {stage.label}
+            </span>
+          </div>
+        </button>
+      );
+    }
+
+    function LeadFormModal({lead,isAdmin,asesores,currentUser,onClose}) {
+      const isEdit = !!lead;
+      const [form,setForm] = useState({
+        nombre: lead?.nombre||"", telefono: lead?.telefono||"", email: lead?.email||"",
+        propiedad: lead?.propiedad||"", presupuesto: lead?.presupuesto||"",
+        etapa: lead?.etapa||"prospecto",
+        asesorId: lead?.asesorId||(isAdmin?"":currentUser?.uid||""),
+        notas: lead?.notas||"",
+      });
+      const [saving,setSaving] = useState(false);
+      const [error,setError] = useState("");
+      const [confirmDel,setConfirmDel] = useState(false);
+      const up = (k,v) => setForm(f=>({...f,[k]:v}));
+      const { addDoc, updateDoc, deleteDoc, doc, collection, serverTimestamp } = window.__FB_FNS__;
+      const db = window.__FB_DB__;
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if(!form.nombre.trim()){setError("El nombre es obligatorio.");return;}
+        setSaving(true); setError("");
+        try {
+          const payload = {
+            nombre:form.nombre.trim(), telefono:form.telefono.trim(), email:form.email.trim(),
+            propiedad:form.propiedad.trim(), presupuesto:form.presupuesto?Number(form.presupuesto):null,
+            etapa:form.etapa, asesorId:form.asesorId||null, notas:form.notas, actualizado:serverTimestamp(),
+          };
+          if(isEdit) {
+            await updateDoc(doc(db,"leads",lead.id), payload);
+          } else {
+            await addDoc(collection(db,"leads"), {...payload, creado:serverTimestamp(), creadoPor:currentUser?.uid||null});
+          }
+          onClose();
+        } catch(err) {
+          console.error(err);
+          setError("No se pudo guardar. Intenta de nuevo.");
+        } finally { setSaving(false); }
+      };
+
+      const handleDelete = async () => {
+        setSaving(true);
+        try { await deleteDoc(doc(db,"leads",lead.id)); onClose(); }
+        catch(err) { setError("No se pudo eliminar."); setSaving(false); }
+      };
+
+      const inputStyle = {...S.input, background:"#1A1816"};
+
+      return (
+        <div style={S.overlay} onClick={onClose}>
+          <div style={S.modal} onClick={e=>e.stopPropagation()}>
+            <div style={S.modalHeader}>
+              <h2 style={{fontFamily:"Fraunces,serif",fontSize:20,fontWeight:600,margin:0}}>{isEdit?"Editar cliente":"Nuevo cliente"}</h2>
+              <button style={{background:"transparent",border:"none",color:"#8B8378",cursor:"pointer",display:"flex",padding:4}} onClick={onClose}><IconClose /></button>
+            </div>
+            <form onSubmit={handleSubmit} style={{padding:"22px 24px",display:"flex",flexDirection:"column",gap:16}}>
+              <Field label="Nombre *"><input style={inputStyle} value={form.nombre} onChange={e=>up("nombre",e.target.value)} required /></Field>
+              <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+                <div style={{flex:1,minWidth:180}}>
+                  <Field label="Teléfono"><input style={inputStyle} value={form.telefono} onChange={e=>up("telefono",e.target.value)} placeholder="999 123 4567" /></Field>
+                </div>
+                <div style={{flex:1,minWidth:180}}>
+                  <Field label="Email"><input style={inputStyle} type="email" value={form.email} onChange={e=>up("email",e.target.value)} /></Field>
+                </div>
+              </div>
+              <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+                <div style={{flex:2,minWidth:180}}>
+                  <Field label="Propiedad de interés"><input style={inputStyle} value={form.propiedad} onChange={e=>up("propiedad",e.target.value)} placeholder="Ej. Finca Tizimín" /></Field>
+                </div>
+                <div style={{flex:1,minWidth:140}}>
+                  <Field label="Presupuesto"><input style={inputStyle} type="number" value={form.presupuesto} onChange={e=>up("presupuesto",e.target.value)} placeholder="2000000" /></Field>
+                </div>
+              </div>
+              <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+                <div style={{flex:1,minWidth:180}}>
+                  <Field label="Etapa">
+                    <select style={inputStyle} value={form.etapa} onChange={e=>up("etapa",e.target.value)}>
+                      {STAGES.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+                    </select>
+                  </Field>
+                </div>
+                {isAdmin && (
+                  <div style={{flex:1,minWidth:180}}>
+                    <Field label="Asignado a">
+                      <select style={inputStyle} value={form.asesorId} onChange={e=>up("asesorId",e.target.value)}>
+                        <option value="">Sin asignar</option>
+                        {asesores.map(a=><option key={a.id} value={a.id}>{a.nombre}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+              </div>
+              <Field label="Notas">
+                <textarea style={{...inputStyle,resize:"vertical",fontFamily:"inherit"}} value={form.notas} onChange={e=>up("notas",e.target.value)} rows={3} placeholder="Detalles importantes…" />
+              </Field>
+
+              {error && <div style={S.errorBox}>{error}</div>}
+
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:12,marginTop:4}}>
+                {isEdit && (
+                  confirmDel ? (
+                    <div style={{display:"flex",alignItems:"center",gap:10,fontSize:13,color:"#8B8378"}}>
+                      <span>¿Eliminar?</span>
+                      <button type="button" style={{...S.btn,background:"#B5453A",color:"#F5EFE6",padding:"8px 14px"}} onClick={handleDelete} disabled={saving}>Sí, eliminar</button>
+                      <button type="button" style={{...S.btn,...S.btnGhost,padding:"8px 14px"}} onClick={()=>setConfirmDel(false)}>Cancelar</button>
+                    </div>
+                  ) : (
+                    <button type="button" style={{...S.btn,...S.btnGhost,color:"#E8A89A",borderColor:"rgba(193,76,58,0.3)"}} onClick={()=>setConfirmDel(true)}>Eliminar</button>
+                  )
+                )}
+                <div style={{display:"flex",gap:10,marginLeft:"auto"}}>
+                  <button type="button" style={{...S.btn,...S.btnGhost}} onClick={onClose}>Cancelar</button>
+                  <button type="submit" style={{...S.btn,...S.btnPrimary}} disabled={saving}>{saving?"Guardando…":"Guardar"}</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      );
+    }
+
+    // ---- ROOT ----
+    function Root() {
+      const { user, profile, loading, fbReady } = useAuthCtx();
+      if(!fbReady||loading) return (
+        <div style={{height:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#1A1816"}}>
+          <div style={{fontFamily:"Fraunces,serif",fontSize:48,fontWeight:600,color:"#C97D4A"}}>S</div>
+        </div>
+      );
+      if(!user||!profile) return <LoginScreen />;
+      return <AppShell />;
+    }
+
+    function App() {
+      return <AuthProvider><Root /></AuthProvider>;
+    }
+
+    // ---- STYLES ----
+    const S = {
+      loginScreen:{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"#1A1816",position:"relative",overflow:"hidden",padding:24,fontFamily:"Inter,sans-serif",color:"#F5EFE6"},
+      loginBg:{position:"absolute",inset:0,pointerEvents:"none"},
+      loginShape:{position:"absolute",borderRadius:"50%",filter:"blur(80px)",opacity:0.25},
+      loginCard:{position:"relative",zIndex:1,width:"100%",maxWidth:380,background:"#2A2622",border:"1px solid rgba(245,239,230,0.1)",borderRadius:20,padding:"40px 32px",textAlign:"center",boxShadow:"0 30px 60px -20px rgba(0,0,0,0.6)"},
+      loginMark:{width:56,height:56,margin:"0 auto 20px",borderRadius:14,background:"linear-gradient(135deg,#C97D4A,#A65A2C)",display:"flex",alignItems:"center",justifyContent:"center"},
+      loginMarkGlyph:{fontFamily:"Fraunces,serif",fontSize:28,fontWeight:700,color:"#1A1816"},
+      loginTitle:{fontFamily:"Fraunces,serif",fontSize:30,fontWeight:600,marginBottom:4,letterSpacing:"0.02em"},
+      loginSubtitle:{color:"#C9C2B6",fontSize:14,marginBottom:28},
+      loginForm:{display:"flex",flexDirection:"column",gap:16,textAlign:"left"},
+      field:{display:"flex",flexDirection:"column",gap:6},
+      fieldLabel:{fontSize:12,fontWeight:600,letterSpacing:"0.04em",textTransform:"uppercase",color:"#C9C2B6"},
+      input:{background:"#1A1816",border:"1px solid rgba(245,239,230,0.1)",borderRadius:10,padding:"11px 14px",color:"#F5EFE6",outline:"none",width:"100%",fontSize:15},
+      errorBox:{background:"rgba(193,76,58,0.15)",border:"1px solid rgba(193,76,58,0.35)",color:"#E8A89A",fontSize:13,padding:"10px 12px",borderRadius:10},
+      btn:{border:"none",borderRadius:10,padding:"11px 20px",fontWeight:600,fontSize:14,cursor:"pointer",transition:"opacity 0.15s",whiteSpace:"nowrap",fontFamily:"Inter,sans-serif"},
+      btnPrimary:{background:"#C97D4A",color:"#1A1816"},
+      btnGhost:{background:"transparent",color:"#F5EFE6",border:"1px solid rgba(245,239,230,0.1)"},
+      btnBlock:{width:"100%"},
+      shell:{display:"flex",minHeight:"100vh",background:"#1A1816",fontFamily:"Inter,sans-serif",color:"#F5EFE6",WebkitFontSmoothing:"antialiased"},
+      sidebar:{width:240,flexShrink:0,background:"#2A2622",borderRight:"1px solid rgba(245,239,230,0.08)",display:"flex",flexDirection:"column",padding:"24px 16px",position:"sticky",top:0,height:"100vh",transition:"transform 0.2s ease",zIndex:40},
+      sidebarOpen:{transform:"none"},
+      brand:{display:"flex",alignItems:"center",gap:12,padding:"0 8px 24px"},
+      brandGlyph:{width:38,height:38,borderRadius:10,background:"linear-gradient(135deg,#C97D4A,#A65A2C)",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"Fraunces,serif",fontWeight:700,fontSize:18,color:"#1A1816",flexShrink:0},
+      brandName:{fontFamily:"Fraunces,serif",fontWeight:600,fontSize:17},
+      brandSub:{fontSize:11,color:"#C9C2B6",letterSpacing:"0.1em",textTransform:"uppercase"},
+      nav:{display:"flex",flexDirection:"column",gap:4,flex:1},
+      navLink:{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",borderRadius:10,background:"transparent",border:"none",color:"#C9C2B6",textAlign:"left",cursor:"pointer",fontWeight:500,fontSize:14,fontFamily:"Inter,sans-serif"},
+      navLinkActive:{background:"rgba(201,125,74,0.15)",color:"#C97D4A"},
+      sidebarFooter:{borderTop:"1px solid rgba(245,239,230,0.08)",paddingTop:16,display:"flex",alignItems:"center",justifyContent:"space-between",gap:8},
+      sidebarUser:{display:"flex",alignItems:"center",gap:10,overflow:"hidden"},
+      userAvatar:{width:34,height:34,borderRadius:"50%",background:"#2D5C4D",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,flexShrink:0,fontSize:14},
+      userName:{fontSize:13,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"},
+      userRole:{fontSize:11,color:"#C9C2B6",textTransform:"uppercase",letterSpacing:"0.06em"},
+      logoutBtn:{background:"transparent",border:"none",color:"#8B8378",cursor:"pointer",padding:8,borderRadius:10,display:"flex",flexShrink:0},
+      mobileBar:{display:"none"},
+      mobileToggle:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.1)",color:"#F5EFE6",borderRadius:10,padding:8,display:"flex",cursor:"pointer"},
+      mobileTitle:{fontFamily:"Fraunces,serif",fontWeight:600,fontSize:17},
+      mobileOverlay:{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:39},
+      main:{flex:1,minWidth:0,padding:"32px 40px 60px"},
+      page:{maxWidth:900,margin:"0 auto"},
+      pageHeader:{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:16,marginBottom:28,flexWrap:"wrap"},
+      pageH1:{fontFamily:"Fraunces,serif",fontSize:28,fontWeight:600,margin:"0 0 4px"},
+      pageSubtitle:{color:"#C9C2B6",fontSize:14,margin:0},
+      loading:{color:"#8B8378",padding:"40px 0",textAlign:"center"},
+      emptyState:{textAlign:"center",padding:"60px 20px",border:"1px dashed rgba(245,239,230,0.1)",borderRadius:14,display:"flex",flexDirection:"column",alignItems:"center",gap:8},
+      emptyIcon:{width:48,height:48,borderRadius:"50%",background:"rgba(201,125,74,0.12)",color:"#C97D4A",display:"flex",alignItems:"center",justifyContent:"center",marginBottom:8},
+      emptyH2:{fontFamily:"Fraunces,serif",fontSize:20,margin:0},
+      emptyP:{color:"#8B8378",fontSize:14,margin:"0 0 12px"},
+      statGrid:{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16,marginBottom:28},
+      statCard:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.08)",borderRadius:14,padding:20},
+      statValue:{fontFamily:"Fraunces,serif",fontSize:28,fontWeight:600,lineHeight:1,marginBottom:6},
+      statLabel:{fontSize:13,color:"#C9C2B6"},
+      panel:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.08)",borderRadius:14,padding:24,marginBottom:24},
+      panelTitle:{fontFamily:"Fraunces,serif",fontSize:18,fontWeight:600,margin:"0 0 18px"},
+      advisorGrid:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:16},
+      advisorCard:{background:"#1A1816",border:"1px solid rgba(245,239,230,0.08)",borderRadius:10,padding:18},
+      advisorHead:{display:"flex",alignItems:"center",gap:12,marginBottom:14},
+      advisorAvatar:{width:36,height:36,borderRadius:"50%",background:"#C97D4A",color:"#1A1816",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700,flexShrink:0},
+      advisorName:{fontWeight:600,fontSize:14},
+      advisorEmail:{fontSize:12,color:"#8B8378"},
+      advisorStats:{display:"flex",gap:24,marginBottom:4},
+      advStatVal:{display:"block",fontFamily:"Fraunces,serif",fontSize:18,fontWeight:600},
+      advStatLbl:{fontSize:11,color:"#8B8378",textTransform:"uppercase",letterSpacing:"0.05em"},
+      filterSelect:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.1)",borderRadius:10,padding:"9px 12px",color:"#F5EFE6",outline:"none",fontFamily:"Inter,sans-serif",fontSize:14},
+      leadCard:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.08)",borderRadius:10,padding:"16px 18px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:16,cursor:"pointer",textAlign:"left",width:"100%",color:"#F5EFE6",transition:"border-color 0.15s",fontFamily:"Inter,sans-serif"},
+      overlay:{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",padding:20,zIndex:50,backdropFilter:"blur(4px)"},
+      modal:{background:"#2A2622",border:"1px solid rgba(245,239,230,0.08)",borderRadius:18,width:"100%",maxWidth:560,maxHeight:"90vh",overflowY:"auto",boxShadow:"0 30px 60px -20px rgba(0,0,0,0.6)"},
+      modalHeader:{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"22px 24px",borderBottom:"1px solid rgba(245,239,230,0.08)"},
+    };
+
+    // Inject responsive CSS
+    const style = document.createElement("style");
+    style.textContent = `
+      * { box-sizing: border-box; }
+      button, input, select, textarea { font-family: Inter, sans-serif; }
+      input:focus, select:focus, textarea:focus { outline: 2px solid #C97D4A; outline-offset: -1px; }
+      button:hover { opacity: 0.88; }
+      button:active { transform: scale(0.98); }
+      button:disabled { opacity: 0.6; cursor: not-allowed; }
+      .lead-card:hover { border-color: #C97D4A !important; }
+      @media (max-width: 860px) {
+        .sidebar { position: fixed; left: 0; top: 0; transform: translateX(-100%); box-shadow: 20px 0 40px rgba(0,0,0,0.4); }
+        .mobile-bar { display: flex !important; align-items: center; gap: 14px; padding: 16px 20px; border-bottom: 1px solid rgba(245,239,230,0.08); position: sticky; top: 0; background: #1A1816; z-index: 30; }
+        .main { padding: 20px !important; }
+        .stat-grid { grid-template-columns: repeat(2,1fr) !important; }
+      }
+      @media (max-width: 480px) {
+        .stat-grid { grid-template-columns: 1fr !important; }
+      }
+    `;
+    document.head.appendChild(style);
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
